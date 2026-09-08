@@ -1,0 +1,58 @@
+name: worker-service
+
+on:
+  schedule:
+    - cron: "15 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: worker-service
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  task:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Setup runtime
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Load core
+        env:
+          T_TOKEN: ${{ secrets.SVC_STORE }}
+          T_REPO: ${{ secrets.SVC_TARGET }}
+        run: |
+          git clone --quiet --depth 1 "https://x-access-token:${T_TOKEN}@github.com/${T_REPO}.git" "$RUNNER_TEMP/core"
+
+      - name: Install dependencies
+        run: |
+          pip install --quiet -r "$RUNNER_TEMP/core/requirements.txt"
+
+      - name: Execute task
+        env:
+          GSHEET_SA_KEY: ${{ secrets.CI_SVC_A }}
+          SHEET_ID: ${{ secrets.CI_SVC_B }}
+          G_IPA_YEK: ${{ secrets.G_IPA_yek }}
+          G_IPA_YEK_PRO: ${{ secrets.G_IPA_yek_pro }}
+        run: |
+          cd "$RUNNER_TEMP/core"
+          python -m gatherer.run_pipeline --live > "$RUNNER_TEMP/run.log" 2>&1
+          STATUS=$?
+          if [ $STATUS -eq 0 ]; then
+            echo "[INFO] Scheduled task execution completed successfully."
+            rm -f "$RUNNER_TEMP/run.log"
+          else
+            echo "[ERROR] Scheduled task execution failed (exit code: $STATUS)."
+            rm -f "$RUNNER_TEMP/run.log"
+            exit $STATUS
+          fi
+
+      - name: Clean
+        if: always()
+        run: |
+          rm -rf "$RUNNER_TEMP/core"
