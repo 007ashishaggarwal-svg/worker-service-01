@@ -39,6 +39,7 @@ jobs:
           SHEET_ID: ${{ secrets.CI_SVC_B }}
           G_IPA_YEK: ${{ secrets.G_IPA_yek }}
           G_IPA_YEK_PRO: ${{ secrets.G_IPA_yek_pro }}
+          G_IPA_YEK_ANDROID: ${{ secrets.G_IPA_YEK_Android || secrets.G_IPA_YEK_ANDROID || secrets.G_IPA_yek_android }}
         run: |
           cd "$RUNNER_TEMP/core"
           python -m gatherer.run_pipeline --live > "$RUNNER_TEMP/run.log" 2>&1
