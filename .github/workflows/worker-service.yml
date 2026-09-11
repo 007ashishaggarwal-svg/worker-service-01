@@ -53,6 +53,21 @@ jobs:
             exit $STATUS
           fi
 
+      - name: Sync state
+        if: success()
+        env:
+          T_TOKEN: ${{ secrets.SVC_STORE }}
+          T_REPO: ${{ secrets.SVC_TARGET }}
+        run: |
+          cd "$RUNNER_TEMP/core"
+          git config user.name "actions-user"
+          git config user.email "actions@github.com"
+          git add data/trials/
+          if ! git diff --staged --quiet; then
+            git commit -m "chore(trials): auto-sync protocol deltas [skip ci]"
+            git push "https://x-access-token:${T_TOKEN}@github.com/${T_REPO}.git" HEAD:main >/dev/null 2>&1
+          fi
+
       - name: Clean
         if: always()
         run: |
