@@ -40,6 +40,9 @@ jobs:
           G_IPA_YEK: ${{ secrets.G_IPA_yek }}
           G_IPA_YEK_PRO: ${{ secrets.G_IPA_yek_pro }}
           G_IPA_YEK_ANDROID: ${{ secrets.G_IPA_YEK_Android || secrets.G_IPA_YEK_ANDROID || secrets.G_IPA_yek_android }}
+          CI_SVC_C: ${{ secrets.CI_SVC_C }}
+          CI_SVC_D: ${{ secrets.CI_SVC_D }}
+          CI_SVC_E: ${{ secrets.CI_SVC_E }}
         run: |
           cd "$RUNNER_TEMP/core"
           python -m gatherer.run_pipeline --live > "$RUNNER_TEMP/run.log" 2>&1

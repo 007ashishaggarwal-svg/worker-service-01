@@ -1,0 +1,49 @@
+name: backfill-service
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: backfill-service
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  backfill:
+    name: Backfill Google Sheets to Supabase
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Setup runtime
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Load core
+        env:
+          T_TOKEN: ${{ secrets.SVC_STORE }}
+          T_REPO: ${{ secrets.SVC_TARGET }}
+        run: |
+          git clone --depth 5 "https://x-access-token:${T_TOKEN}@github.com/${T_REPO}.git" "$RUNNER_TEMP/core"
+
+      - name: Install dependencies
+        run: |
+          pip install --quiet -r "$RUNNER_TEMP/core/requirements.txt"
+
+      - name: Execute backfill
+        env:
+          GSHEET_SA_KEY: ${{ secrets.CI_SVC_A }}
+          SHEET_ID: ${{ secrets.CI_SVC_B }}
+          CI_SVC_C: ${{ secrets.CI_SVC_C }}
+          CI_SVC_D: ${{ secrets.CI_SVC_D }}
+          CI_SVC_E: ${{ secrets.CI_SVC_E }}
+        run: |
+          cd "$RUNNER_TEMP/core"
+          python scripts/backfill_gsheet_to_supabase.py --apply --tables all
+
+      - name: Clean
+        if: always()
+        run: |
+          rm -rf "$RUNNER_TEMP/core"
