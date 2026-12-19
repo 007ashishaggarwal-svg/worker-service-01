@@ -36,4 +36,4 @@ jobs:
           fi
           curl -fsS --max-time 120 -X POST \
             -H "Authorization: Bearer ${CRON_SECRET}" \
-            "${APP_URL%/}/api/public/ci-brief-worker?limit=15&days=7&source=worker-service-01"
+            "${APP_URL%/}/api/public/ci-brief-worker?limit=10&days=7&source=worker-service-01"
