@@ -1,0 +1,39 @@
+# Ready-to-add PRIMARY workflow for public unlimited repo `worker-service-01`
+# Copy this file to `.github/workflows/newspack-batch.yml` inside `worker-service-01`.
+# Does NOT modify any existing Pearls workflow (`worker-service.yml`, etc.).
+#
+# Required repository secrets in `worker-service-01`:
+#   - NEWSPACK_URL          (e.g. https://saas-dream-builder.007ashishaggarwal.workers.dev)
+#   - NEWSPACK_CRON_SECRET  (matching CRON_SECRET / LOVABLE_CRON_SECRET on Env B Worker)
+
+name: newspack-batch-primary
+
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: newspack-batch-primary
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  ci-brief-batch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Trigger 4-part grounded CI brief batch (5-key parallel pool)
+        env:
+          APP_URL: ${{ secrets.NEWSPACK_URL }}
+          CRON_SECRET: ${{ secrets.NEWSPACK_CRON_SECRET }}
+        run: |
+          if [ -z "$APP_URL" ] || [ -z "$CRON_SECRET" ]; then
+            echo "[SKIP] NEWSPACK_URL or NEWSPACK_CRON_SECRET not configured."
+            exit 0
+          fi
+          curl -fsS --max-time 120 -X POST \
+            -H "Authorization: Bearer ${CRON_SECRET}" \
+            "${APP_URL%/}/api/public/ci-brief-worker?limit=15&days=7&source=worker-service-01"
