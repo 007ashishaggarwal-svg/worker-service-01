@@ -1,0 +1,85 @@
+# Quiet signed-in check of a live site. This repository is public, so this workflow holds no test
+# code and prints only counts: the checks are read at run time from a private repository, every
+# detailed line stays inside the runner, and nothing is uploaded.
+#
+# Secrets used (by name only; values are never printed):
+#   SITE_CHECK_SOURCE_TOKEN  read-only token for the private repository that holds the checks
+#   NEWSPACK_URL             site root (already used by newspack-batch.yml)
+#   E2E_EMAIL, E2E_PASSWORD  the site's test reader account
+
+name: site-check
+
+on:
+  workflow_dispatch:
+    inputs:
+      scope:
+        description: "full or quick"
+        required: false
+        default: "full"
+  repository_dispatch:
+    types: [site-check]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: site-check
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Prepare
+        id: prep
+        env:
+          SOURCE_TOKEN: ${{ secrets.SITE_CHECK_SOURCE_TOKEN }}
+          SITE: ${{ secrets.NEWSPACK_URL }}
+          E2E_EMAIL: ${{ secrets.E2E_EMAIL }}
+          E2E_PASSWORD: ${{ secrets.E2E_PASSWORD }}
+        run: |
+          set +x
+          missing=0
+          for v in SOURCE_TOKEN SITE E2E_EMAIL E2E_PASSWORD; do
+            if [ -z "${!v}" ]; then echo "not configured: $v"; missing=1; fi
+          done
+          if [ "$missing" = 1 ]; then exit 1; fi
+          mkdir -p /tmp/sc && cd /tmp/sc
+          for f in a b; do
+            case $f in a) p=scripts/e2e-canary.mjs;; b) p=scripts/e2e-journeys.mjs;; esac
+            code=$(curl -sS -o "$f.mjs" -w '%{http_code}' \
+              -H "Authorization: Bearer $SOURCE_TOKEN" -H "Accept: application/vnd.github.raw" \
+              "https://api.github.com/repos/007ashishaggarwal-svg/saas-dream-builder/contents/$p?ref=main")
+            if [ "$code" != 200 ]; then echo "could not read check $f (HTTP $code)"; exit 1; fi
+          done
+          npm init -y > /dev/null 2>&1
+          npm install --no-save --silent playwright > /dev/null 2>&1
+          npx playwright install --with-deps chromium > /dev/null 2>&1
+          echo "ready"
+
+      - name: Run checks
+        env:
+          BASE_URL: ${{ secrets.NEWSPACK_URL }}
+          E2E_EMAIL: ${{ secrets.E2E_EMAIL }}
+          E2E_PASSWORD: ${{ secrets.E2E_PASSWORD }}
+          CANARY_OUT_DIR: /tmp/sc/out
+          ONLY: ${{ (github.event.inputs.scope || github.event.client_payload.scope) == 'quick' && 'starter' || '' }}
+        run: |
+          set +x
+          cd /tmp/sc
+          BASE_URL="${BASE_URL%/}"
+          export BASE_URL
+          if [ -z "$ONLY" ]; then node a.mjs > a.log 2>&1 || true; else : > a.log; fi
+          node b.mjs > b.log 2>&1 || true
+          cat a.log b.log | grep -E '^\[(PASS|FAIL)\]' > lines.txt || true
+          pass=$(grep -c '^\[PASS\]' lines.txt || true)
+          fail=$(grep -c '^\[FAIL\]' lines.txt || true)
+          total=$((pass + fail))
+          echo "checks passed: $pass of $total"
+          if [ "$fail" -gt 0 ]; then
+            echo "failed check numbers: $(grep -n '^\[FAIL\]' lines.txt | cut -d: -f1 | paste -sd, -)"
+          fi
+          if [ "$total" -eq 0 ]; then echo "no checks ran"; exit 1; fi
+          rm -rf /tmp/sc/out
+          [ "$fail" -eq 0 ]
