@@ -1,0 +1,72 @@
+# Fetches the feeds the site asks for and hands them back, for feeds the site can't reach from
+# its own servers. This repository is public, so the job names no feed or address: it reads the
+# list from the site at run time, keeps everything inside the runner and prints only counts.
+#
+# Secrets used (by name only; values are never printed):
+#   NEWSPACK_URL           site root (already used by newspack-batch.yml)
+#   NEWSPACK_CRON_SECRET   the site's job secret (already used by newspack-batch.yml)
+
+name: feed-relay
+
+on:
+  schedule:
+    - cron: "23 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: feed-relay
+  cancel-in-progress: false
+
+jobs:
+  relay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Relay requested feeds
+        env:
+          APP_URL: ${{ secrets.NEWSPACK_URL }}
+          CRON_SECRET: ${{ secrets.NEWSPACK_CRON_SECRET }}
+        run: |
+          set -u
+          if [ -z "${APP_URL:-}" ] || [ -z "${CRON_SECRET:-}" ]; then
+            echo "[SKIP] site secrets not configured."
+            exit 0
+          fi
+          ENDPOINT="${APP_URL%/}/api/public/relay-ingest"
+          WORK="$(mktemp -d)"
+          if ! curl -fs --max-time 30 -H "Authorization: Bearer ${CRON_SECRET}" "$ENDPOINT" -o "$WORK/targets.json" 2>/dev/null; then
+            echo "list: unavailable"
+            exit 1
+          fi
+          jq -c '.targets[]? | {id, feed_url}' "$WORK/targets.json" > "$WORK/targets.jsonl" 2>/dev/null || : > "$WORK/targets.jsonl"
+          total=0; relayed=0; fetch_failed=0; send_failed=0
+          while IFS= read -r row; do
+            total=$((total + 1))
+            id="$(printf '%s' "$row" | jq -r '.id')"
+            url="$(printf '%s' "$row" | jq -r '.feed_url')"
+            code="$(curl -s -L --max-redirs 3 --max-time 25 \
+              -A "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36" \
+              -H "Accept: application/rss+xml, application/atom+xml, application/xml;q=0.9, */*;q=0.8" \
+              -o "$WORK/feed.xml" -w '%{http_code}' "$url" 2>/dev/null)" || code="000"
+            size="$(stat -c %s "$WORK/feed.xml" 2>/dev/null || echo 0)"
+            if [ "$code" != "200" ] || [ "$size" -lt 100 ] || [ "$size" -gt 2500000 ]; then
+              fetch_failed=$((fetch_failed + 1))
+              rm -f "$WORK/feed.xml"; sleep 2; continue
+            fi
+            jq -n --arg id "$id" --rawfile xml "$WORK/feed.xml" '{relay_results: [{feed_id: $id, xml: $xml}]}' > "$WORK/payload.json"
+            if curl -fs --max-time 60 -o /dev/null -X POST \
+                 -H "Authorization: Bearer ${CRON_SECRET}" -H "Content-Type: application/json" \
+                 --data-binary @"$WORK/payload.json" "$ENDPOINT" 2>/dev/null; then
+              relayed=$((relayed + 1))
+            else
+              send_failed=$((send_failed + 1))
+            fi
+            rm -f "$WORK/feed.xml" "$WORK/payload.json"
+            sleep 3
+          done < "$WORK/targets.jsonl"
+          rm -rf "$WORK"
+          echo "feeds: ${total}, relayed: ${relayed}, fetch failed: ${fetch_failed}, send failed: ${send_failed}"
+          if [ "$total" -gt 0 ] && [ "$relayed" -eq 0 ]; then exit 1; fi
