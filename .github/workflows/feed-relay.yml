@@ -47,10 +47,15 @@ jobs:
             total=$((total + 1))
             id="$(printf '%s' "$row" | jq -r '.id')"
             url="$(printf '%s' "$row" | jq -r '.feed_url')"
-            code="$(curl -s -L --max-redirs 3 --max-time 25 \
-              -A "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36" \
-              -H "Accept: application/rss+xml, application/atom+xml, application/xml;q=0.9, */*;q=0.8" \
-              -o "$WORK/feed.xml" -w '%{http_code}' "$url" 2>/dev/null)" || code="000"
+            fetch_feed() {
+              curl -s -L --max-redirs 3 --max-time 25 \
+                -A "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36" \
+                -H "Accept: application/rss+xml, application/atom+xml, application/xml;q=0.9, */*;q=0.8" \
+                -o "$WORK/feed.xml" -w '%{http_code}' "$url" 2>/dev/null || true
+            }
+            code="$(fetch_feed)"; code="${code:-000}"
+            # One slower retry when the site asks us to back off or has a hiccup.
+            case "$code" in 429|5??|000) sleep 20; code="$(fetch_feed)"; code="${code:-000}" ;; esac
             size="$(stat -c %s "$WORK/feed.xml" 2>/dev/null || echo 0)"
             if [ "$code" != "200" ] || [ "$size" -lt 100 ] || [ "$size" -gt 2500000 ]; then
               fetch_failed=$((fetch_failed + 1))
