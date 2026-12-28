@@ -5,6 +5,11 @@
 # Secrets used (by name only; values are never printed):
 #   NEWSPACK_URL           site root (already used by newspack-batch.yml)
 #   NEWSPACK_CRON_SECRET   the site's job secret (already used by newspack-batch.yml)
+#
+# GitHub skips many scheduled runs, so one run keeps going: it relays at :23 each hour for about
+# 5.5 hours, then starts the next run itself with the job's own built-in token (no extra secret).
+# The hourly schedule stays as a restart if the chain ever stops. To stop the chain, set the
+# repository variable FEED_RELAY_LOOP to off (or disable this workflow).
 
 name: feed-relay
 
@@ -15,6 +20,7 @@ on:
 
 permissions:
   contents: read
+  actions: write # only to start the next run of this same job (see the last step)
 
 concurrency:
   group: feed-relay
@@ -23,9 +29,9 @@ concurrency:
 jobs:
   relay:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 350
     steps:
-      - name: Relay requested feeds
+      - name: Relay requested feeds every hour for about 5.5 hours
         env:
           APP_URL: ${{ secrets.NEWSPACK_URL }}
           CRON_SECRET: ${{ secrets.NEWSPACK_CRON_SECRET }}
@@ -35,43 +41,65 @@ jobs:
             echo "[SKIP] site secrets not configured."
             exit 0
           fi
-          ENDPOINT="${APP_URL%/}/api/public/relay-ingest"
-          WORK="$(mktemp -d)"
-          if ! curl -fs --max-time 30 -H "Authorization: Bearer ${CRON_SECRET}" "$ENDPOINT" -o "$WORK/targets.json" 2>/dev/null; then
-            echo "list: unavailable"
-            exit 1
-          fi
-          jq -c '.targets[]? | {id, feed_url}' "$WORK/targets.json" > "$WORK/targets.jsonl" 2>/dev/null || : > "$WORK/targets.jsonl"
-          total=0; relayed=0; fetch_failed=0; send_failed=0
-          while IFS= read -r row; do
-            total=$((total + 1))
-            id="$(printf '%s' "$row" | jq -r '.id')"
-            url="$(printf '%s' "$row" | jq -r '.feed_url')"
-            fetch_feed() {
-              curl -s -L --max-redirs 3 --max-time 25 \
-                -A "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36" \
-                -H "Accept: application/rss+xml, application/atom+xml, application/xml;q=0.9, */*;q=0.8" \
-                -o "$WORK/feed.xml" -w '%{http_code}' "$url" 2>/dev/null || true
-            }
-            code="$(fetch_feed)"; code="${code:-000}"
-            # One slower retry when the site asks us to back off or has a hiccup.
-            case "$code" in 429|5??|000) sleep 20; code="$(fetch_feed)"; code="${code:-000}" ;; esac
-            size="$(stat -c %s "$WORK/feed.xml" 2>/dev/null || echo 0)"
-            if [ "$code" != "200" ] || [ "$size" -lt 100 ] || [ "$size" -gt 2500000 ]; then
-              fetch_failed=$((fetch_failed + 1))
-              rm -f "$WORK/feed.xml"; sleep 2; continue
+          relay_once() {
+            ENDPOINT="${APP_URL%/}/api/public/relay-ingest"
+            WORK="$(mktemp -d)"
+            if ! curl -fs --max-time 30 -H "Authorization: Bearer ${CRON_SECRET}" "$ENDPOINT" -o "$WORK/targets.json" 2>/dev/null; then
+              echo "list: unavailable"
+              return 1
             fi
-            jq -n --arg id "$id" --rawfile xml "$WORK/feed.xml" '{relay_results: [{feed_id: $id, xml: $xml}]}' > "$WORK/payload.json"
-            if curl -fs --max-time 60 -o /dev/null -X POST \
-                 -H "Authorization: Bearer ${CRON_SECRET}" -H "Content-Type: application/json" \
-                 --data-binary @"$WORK/payload.json" "$ENDPOINT" 2>/dev/null; then
-              relayed=$((relayed + 1))
-            else
-              send_failed=$((send_failed + 1))
-            fi
-            rm -f "$WORK/feed.xml" "$WORK/payload.json"
-            sleep 3
-          done < "$WORK/targets.jsonl"
-          rm -rf "$WORK"
-          echo "feeds: ${total}, relayed: ${relayed}, fetch failed: ${fetch_failed}, send failed: ${send_failed}"
-          if [ "$total" -gt 0 ] && [ "$relayed" -eq 0 ]; then exit 1; fi
+            jq -c '.targets[]? | {id, feed_url}' "$WORK/targets.json" > "$WORK/targets.jsonl" 2>/dev/null || : > "$WORK/targets.jsonl"
+            total=0; relayed=0; fetch_failed=0; send_failed=0
+            while IFS= read -r row; do
+              total=$((total + 1))
+              id="$(printf '%s' "$row" | jq -r '.id')"
+              url="$(printf '%s' "$row" | jq -r '.feed_url')"
+              fetch_feed() {
+                curl -s -L --max-redirs 3 --max-time 25 \
+                  -A "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36" \
+                  -H "Accept: application/rss+xml, application/atom+xml, application/xml;q=0.9, */*;q=0.8" \
+                  -o "$WORK/feed.xml" -w '%{http_code}' "$url" 2>/dev/null || true
+              }
+              code="$(fetch_feed)"; code="${code:-000}"
+              # One slower retry when the site asks us to back off or has a hiccup.
+              case "$code" in 429|5??|000) sleep 20; code="$(fetch_feed)"; code="${code:-000}" ;; esac
+              size="$(stat -c %s "$WORK/feed.xml" 2>/dev/null || echo 0)"
+              if [ "$code" != "200" ] || [ "$size" -lt 100 ] || [ "$size" -gt 2500000 ]; then
+                fetch_failed=$((fetch_failed + 1))
+                rm -f "$WORK/feed.xml"; sleep 2; continue
+              fi
+              jq -n --arg id "$id" --rawfile xml "$WORK/feed.xml" '{relay_results: [{feed_id: $id, xml: $xml}]}' > "$WORK/payload.json"
+              if curl -fs --max-time 60 -o /dev/null -X POST \
+                   -H "Authorization: Bearer ${CRON_SECRET}" -H "Content-Type: application/json" \
+                   --data-binary @"$WORK/payload.json" "$ENDPOINT" 2>/dev/null; then
+                relayed=$((relayed + 1))
+              else
+                send_failed=$((send_failed + 1))
+              fi
+              rm -f "$WORK/feed.xml" "$WORK/payload.json"
+              sleep 3
+            done < "$WORK/targets.jsonl"
+            rm -rf "$WORK"
+            echo "feeds: ${total}, relayed: ${relayed}, fetch failed: ${fetch_failed}, send failed: ${send_failed}"
+            if [ "$total" -gt 0 ] && [ "$relayed" -eq 0 ]; then return 1; fi
+          }
+          # Relay now, then at :23 each hour until about 5.5 hours have passed.
+          end=$((SECONDS + 330 * 60)); runs=0; failed=0
+          while :; do
+            runs=$((runs + 1))
+            relay_once || failed=$((failed + 1))
+            now=$(date -u +%s); next=$(( (now / 3600) * 3600 + 23 * 60 ))
+            [ "$next" -le $((now + 60)) ] && next=$((next + 3600))
+            wait=$((next - now))
+            [ $((SECONDS + wait)) -ge "$end" ] && break
+            sleep "$wait"
+          done
+          echo "rounds: ${runs}, rounds failed: ${failed}"
+
+      - name: Start the next run
+        if: ${{ !cancelled() && vars.FEED_RELAY_LOOP != 'off' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh workflow run feed-relay.yml --repo "${{ github.repository }}" --ref "${{ github.ref_name }}"
+          echo "next run started"
