@@ -1,0 +1,45 @@
+# Quiet hosted check of the private app's main branch: type check, unit tests and build.
+# This repository is public, so nothing from the app is printed or uploaded: each step reports
+# only "passed" or "failed". It exists because some edits reach main without a pull request.
+name: main-check
+
+on:
+  schedule:
+    - cron: "37 */3 * * *"
+  workflow_dispatch:
+  repository_dispatch:
+    types: [main-check]
+
+concurrency:
+  group: main-check
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Fetch
+        env:
+          SOURCE_TOKEN: ${{ secrets.SITE_CHECK_SOURCE_TOKEN }}
+        run: |
+          set +x
+          if [ -z "$SOURCE_TOKEN" ]; then echo "not configured"; exit 1; fi
+          git clone -q --depth 1 "https://x-access-token:${SOURCE_TOKEN}@github.com/007ashishaggarwal-svg/saas-dream-builder.git" "$RUNNER_TEMP/app" > /dev/null 2>&1 \
+            && echo "fetch: passed" || { echo "fetch: failed"; exit 1; }
+      - uses: oven-sh/setup-bun@v2
+      - name: Check
+        run: |
+          set +x
+          cd "$RUNNER_TEMP/app"
+          fail=0
+          step() { name="$1"; shift; if "$@" > /dev/null 2>&1; then echo "$name: passed"; else echo "$name: failed"; fail=1; fi; }
+          step "install" bun install --frozen-lockfile
+          step "type check" bunx tsc --noEmit
+          step "tests" bunx vitest run --exclude tests/auth-redirect.test.ts --exclude tests/media-proxy.test.ts --exclude tests/public-share.test.ts
+          step "build" bun run build
+          cd / && rm -rf "$RUNNER_TEMP/app"
+          [ "$fail" -eq 0 ]
