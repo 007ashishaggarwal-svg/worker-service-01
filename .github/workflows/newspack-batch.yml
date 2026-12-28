@@ -10,7 +10,8 @@ name: newspack-batch-primary
 
 on:
   schedule:
-    - cron: "*/30 * * * *"
+    # Off the :00/:30 marks, where GitHub delays or drops scheduled runs most.
+    - cron: "11,41 * * * *"
   workflow_dispatch:
 
 concurrency:
