@@ -9,9 +9,8 @@
 name: newspack-batch-primary
 
 on:
-  schedule:
-    # Off the :00/:30 marks, where GitHub delays or drops scheduled runs most.
-    - cron: "11,41 * * * *"
+  # Schedule removed 28 Dec 2026: the app's database scheduler already calls the same brief worker
+  # every 15 minutes, and GitHub ran this schedule only a few times a day. Kept for runs by hand.
   workflow_dispatch:
 
 concurrency:
