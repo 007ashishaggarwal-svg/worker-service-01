@@ -3,8 +3,12 @@
 # list from the site at run time, keeps everything inside the runner and prints only counts.
 #
 # Secrets used (by name only; values are never printed):
-#   NEWSPACK_URL           site root (already used by newspack-batch.yml)
-#   NEWSPACK_CRON_SECRET   the site's job secret (already used by newspack-batch.yml)
+#   NEWSPACK_URL             site root (already used by newspack-batch.yml)
+#   NEWSPACK_CRON_SECRET     the site's job secret (already used by newspack-batch.yml)
+#   SITE_CHECK_SOURCE_TOKEN  read-only token for the private repository (already used by site-check.yml)
+#
+# After each round it also runs a link step read at run time from the private repository: it
+# turns relayed stories' redirect links into the publishers' own addresses and prints counts only.
 #
 # GitHub skips many scheduled runs, so one run keeps going: it relays at :23 each hour for about
 # 5.5 hours, then starts the next run itself with the job's own built-in token (no extra secret).
@@ -35,12 +39,26 @@ jobs:
         env:
           APP_URL: ${{ secrets.NEWSPACK_URL }}
           CRON_SECRET: ${{ secrets.NEWSPACK_CRON_SECRET }}
+          SOURCE_TOKEN: ${{ secrets.SITE_CHECK_SOURCE_TOKEN }}
         run: |
           set -u
           if [ -z "${APP_URL:-}" ] || [ -z "${CRON_SECRET:-}" ]; then
             echo "[SKIP] site secrets not configured."
             exit 0
           fi
+          RESOLVER="$(mktemp -d)/links.mjs"
+          if [ -n "${SOURCE_TOKEN:-}" ]; then
+            code=$(curl -sS -o "$RESOLVER" -w '%{http_code}' \
+              -H "Authorization: Bearer $SOURCE_TOKEN" -H "Accept: application/vnd.github.raw" \
+              "https://api.github.com/repos/007ashishaggarwal-svg/saas-dream-builder/contents/scripts/relay-resolve-links.mjs?ref=main" 2>/dev/null || echo 000)
+            [ "$code" = 200 ] || { rm -f "$RESOLVER"; echo "links: step unavailable"; }
+          else
+            rm -f "$RESOLVER"
+          fi
+          resolve_links() {
+            [ -f "$RESOLVER" ] || return 0
+            APP_URL="$APP_URL" CRON_SECRET="$CRON_SECRET" timeout 600 node "$RESOLVER" 2>/dev/null || echo "links: run failed"
+          }
           relay_once() {
             ENDPOINT="${APP_URL%/}/api/public/relay-ingest"
             WORK="$(mktemp -d)"
@@ -88,6 +106,7 @@ jobs:
           while :; do
             runs=$((runs + 1))
             relay_once || failed=$((failed + 1))
+            resolve_links
             now=$(date -u +%s); next=$(( (now / 3600) * 3600 + 23 * 60 ))
             [ "$next" -le $((now + 60)) ] && next=$((next + 3600))
             wait=$((next - now))
