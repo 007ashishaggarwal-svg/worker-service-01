@@ -46,8 +46,8 @@ jobs:
           done
           if [ "$missing" = 1 ]; then exit 1; fi
           mkdir -p /tmp/sc && cd /tmp/sc
-          for f in a b; do
-            case $f in a) p=scripts/e2e-canary.mjs;; b) p=scripts/e2e-journeys.mjs;; esac
+          for f in a b c; do
+            case $f in a) p=scripts/e2e-canary.mjs;; b) p=scripts/e2e-journeys.mjs;; c) p=scripts/e2e-admin.mjs;; esac
             code=$(curl -sS -o "$f.mjs" -w '%{http_code}' \
               -H "Authorization: Bearer $SOURCE_TOKEN" -H "Accept: application/vnd.github.raw" \
               "https://api.github.com/repos/007ashishaggarwal-svg/saas-dream-builder/contents/$p?ref=main")
@@ -63,6 +63,7 @@ jobs:
           BASE_URL: ${{ secrets.NEWSPACK_URL }}
           E2E_EMAIL: ${{ secrets.E2E_EMAIL }}
           E2E_PASSWORD: ${{ secrets.E2E_PASSWORD }}
+          CRON_SECRET: ${{ secrets.NEWSPACK_CRON_SECRET }}
           CANARY_OUT_DIR: /tmp/sc/out
           ONLY: ${{ (github.event.inputs.scope || github.event.client_payload.scope) == 'quick' && 'starter' || '' }}
         run: |
@@ -70,9 +71,12 @@ jobs:
           cd /tmp/sc
           BASE_URL="${BASE_URL%/}"
           export BASE_URL
+          # Full runs only: start as a non-admin, check reader pages, then admin pages last.
+          if [ -z "$ONLY" ]; then node c.mjs --revert > /dev/null 2>&1 || true; fi
           if [ -z "$ONLY" ]; then node a.mjs > a.log 2>&1 || true; else : > a.log; fi
           node b.mjs > b.log 2>&1 || true
-          cat a.log b.log | grep -E '^\[(PASS|FAIL)\]' > lines.txt || true
+          if [ -z "$ONLY" ]; then node c.mjs > c.log 2>&1 || true; else : > c.log; fi
+          cat a.log b.log c.log | grep -E '^\[(PASS|FAIL)\]' > lines.txt || true
           pass=$(grep -c '^\[PASS\]' lines.txt || true)
           fail=$(grep -c '^\[FAIL\]' lines.txt || true)
           total=$((pass + fail))
@@ -83,3 +87,15 @@ jobs:
           if [ "$total" -eq 0 ]; then echo "no checks ran"; exit 1; fi
           rm -rf /tmp/sc/out
           [ "$fail" -eq 0 ]
+
+      - name: Switch the test account back
+        if: ${{ always() }}
+        env:
+          BASE_URL: ${{ secrets.NEWSPACK_URL }}
+          CRON_SECRET: ${{ secrets.NEWSPACK_CRON_SECRET }}
+        run: |
+          set +x
+          cd /tmp/sc 2>/dev/null || exit 0
+          [ -f c.mjs ] || exit 0
+          BASE_URL="${BASE_URL%/}" node c.mjs --revert > /dev/null 2>&1 || true
+          echo "done"
