@@ -101,7 +101,8 @@ jobs:
               # The check's own fixed name (device and page or step name) and where it stopped; no page text.
               label=$(printf '%s' "${l#*:}" | sed -E 's/^\[FAIL\] ([^ ]+) ([^ ]+).*/\1 \2/' | tr -cd 'A-Za-z0-9/?=&._ -' | cut -c1-60)
               step=$(printf '%s' "$l" | grep -oE 'step=[a-z-]+' | head -1 || true)
-              echo "check $n: $kind ($label${step:+ $step})"
+              codes=$(printf '%s' "$l" | grep -oE 'http [0-9]{3}' | sort -u | paste -sd' ' - || true)
+              echo "check $n: $kind ($label${step:+ $step}${codes:+ $codes})"
             done
           fi
           if [ "$total" -eq 0 ]; then echo "no checks ran"; exit 1; fi
