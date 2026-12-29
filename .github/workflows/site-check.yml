@@ -83,6 +83,20 @@ jobs:
           echo "checks passed: $pass of $total"
           if [ "$fail" -gt 0 ]; then
             echo "failed check numbers: $(grep -n '^\[FAIL\]' lines.txt | cut -d: -f1 | paste -sd, -)"
+            # One fixed word per failed check, so a failure can be traced without printing page data.
+            grep -n '^\[FAIL\]' lines.txt | while IFS= read -r l; do
+              n="${l%%:*}"; kind="other"
+              case "$l" in
+                *"internal HTTP"*|*"http 4"*|*"http 5"*) kind="app call failed" ;;
+                *"uncaught page error"*|*"page error"*) kind="page error" ;;
+                *"console error"*|*"console"*) kind="console error" ;;
+                *"broken image"*) kind="broken image" ;;
+                *"overflow"*) kind="mobile overflow" ;;
+                *"Timeout"*|*"timeout"*) kind="timed out" ;;
+                *"mojibake"*) kind="text encoding" ;;
+              esac
+              echo "check $n: $kind"
+            done
           fi
           if [ "$total" -eq 0 ]; then echo "no checks ran"; exit 1; fi
           rm -rf /tmp/sc/out
