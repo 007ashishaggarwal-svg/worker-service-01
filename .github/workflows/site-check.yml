@@ -86,7 +86,7 @@ jobs:
           echo "checks passed: $pass of $total"
           if [ "$fail" -gt 0 ]; then
             echo "failed check numbers: $(grep -n '^\[FAIL\]' lines.txt | cut -d: -f1 | paste -sd, -)"
-            # One fixed word per failed check, so a failure can be traced without printing page data.
+            # One fixed word per failed check plus the check's own name, so a failure can be traced without printing page data.
             grep -n '^\[FAIL\]' lines.txt | while IFS= read -r l; do
               n="${l%%:*}"; kind="other"
               case "$l" in
@@ -98,7 +98,10 @@ jobs:
                 *"Timeout"*|*"timeout"*) kind="timed out" ;;
                 *"mojibake"*) kind="text encoding" ;;
               esac
-              echo "check $n: $kind"
+              # The check's own fixed name (device and page or step name) and where it stopped; no page text.
+              label=$(printf '%s' "${l#*:}" | sed -E 's/^\[FAIL\] ([^ ]+) ([^ ]+).*/\1 \2/' | tr -cd 'A-Za-z0-9/?=&._ -' | cut -c1-60)
+              step=$(printf '%s' "$l" | grep -oE 'step=[a-z-]+' | head -1 || true)
+              echo "check $n: $kind ($label${step:+ $step})"
             done
           fi
           if [ "$total" -eq 0 ]; then echo "no checks ran"; exit 1; fi
