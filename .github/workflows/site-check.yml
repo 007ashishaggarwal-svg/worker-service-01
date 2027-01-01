@@ -84,6 +84,7 @@ jobs:
           fail=$(grep -c '^\[FAIL\]' lines.txt || true)
           total=$((pass + fail))
           echo "checks passed: $pass of $total"
+          echo "::notice title=live-test::checks passed: $pass of $total"
           if [ "$fail" -gt 0 ]; then
             echo "failed check numbers: $(grep -n '^\[FAIL\]' lines.txt | cut -d: -f1 | paste -sd, -)"
             # One fixed word per failed check plus the check's own name, so a failure can be traced without printing page data.
